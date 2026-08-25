@@ -24,18 +24,13 @@ collect the customer's email address so a human agent can follow up.
 async def generate_response(messages: list[dict]) -> str:
     """
     Call the LLM via OpenRouter and return the assistant's reply.
-
-    To swap providers:
-    - Change LLM_BASE_URL and LLM_MODEL in config.py
-    - Adjust headers if the provider uses a different auth scheme
-    This function signature stays the same regardless of provider.
+    Includes automated fallback to active free models if primary model errors.
     """
-    payload = {
-        "model": settings.LLM_MODEL,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
-        "max_tokens": 512,
-        "temperature": 0.4,  # Lower temperature = more controlled, consistent support responses
-    }
+    models_to_try = [settings.LLM_MODEL]
+    fallback_models = ["stealth/ox-alpha", "google/gemma-4-26b-a4b-it:free", "z-ai/glm-5.2:free"]
+    for fb in fallback_models:
+        if fb not in models_to_try:
+            models_to_try.append(fb)
 
     headers = {
         "Authorization": f"Bearer {settings.OPENROUTER_API_KEY}",
@@ -44,16 +39,35 @@ async def generate_response(messages: list[dict]) -> str:
         "X-Title": "AI Customer Support Backend",
     }
 
+    last_error = None
     async with httpx.AsyncClient() as client:
-        response = await client.post(
-            settings.LLM_BASE_URL,
-            headers=headers,
-            json=payload,
-            timeout=30.0,
-        )
-        response.raise_for_status()
-        data = response.json()
+        for model in models_to_try:
+            payload = {
+                "model": model,
+                "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+                "max_tokens": 512,
+                "temperature": 0.4,
+            }
+            try:
+                response = await client.post(
+                    settings.LLM_BASE_URL,
+                    headers=headers,
+                    json=payload,
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+                reply = data["choices"][0]["message"]["content"].strip()
+                logger.info(f"LLM response received from [{model}] ({len(reply)} chars)")
+                return reply
+            except httpx.HTTPStatusError as e:
+                logger.warning(f"LLM model [{model}] HTTP error {e.response.status_code}: {e.response.text[:100]}")
+                last_error = e
+            except Exception as e:
+                logger.warning(f"LLM model [{model}] call failed: {str(e)}")
+                last_error = e
 
-    reply = data["choices"][0]["message"]["content"].strip()
-    logger.info(f"LLM response received ({len(reply)} chars)")
-    return reply
+    if last_error:
+        raise last_error
+    raise RuntimeError("All LLM model attempts failed.")
+

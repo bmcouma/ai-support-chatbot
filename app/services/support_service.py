@@ -42,6 +42,10 @@ FAQ: dict[str, str] = {
         "Our human support team is available Monday to Friday, 9 AM to 6 PM EST. "
         "Outside those hours, I'm here to help 24/7."
     ),
+    "order": (
+        "You can track your order using the link in your confirmation email. "
+        "Alternatively, share your order ID here and I'll pull up the latest status for you."
+    ),
 }
 
 # ─────────────────────────────────────────────
